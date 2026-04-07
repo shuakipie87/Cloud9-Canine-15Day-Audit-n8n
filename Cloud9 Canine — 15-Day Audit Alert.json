@@ -1,0 +1,199 @@
+{
+  "name": "Cloud9 Canine — 15-Day Audit Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "bf20eb74-abaa-4204-b679-0225a2b285a5",
+      "name": "Schedule Trigger (09:00 Daily)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1136,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "value": "1WWERLdKWNiRmG_dNu5-QxOOxFnXvpKSXtlngr3RH3l4",
+          "mode": "list",
+          "cachedResultName": "google-sheet-template",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1WWERLdKWNiRmG_dNu5-QxOOxFnXvpKSXtlngr3RH3l4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 981574797,
+          "mode": "list",
+          "cachedResultName": "google-sheet-template",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1WWERLdKWNiRmG_dNu5-QxOOxFnXvpKSXtlngr3RH3l4/edit#gid=981574797"
+        },
+        "options": {}
+      },
+      "id": "7db0d5ac-1ada-4c29-8adf-48d218618545",
+      "name": "Read Groomers Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -896,
+        240
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "ZkhuvKVvg6eNnh7H",
+          "name": "Google Sheets account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================================================================\n// Cloud9 Canine — 15-Day Audit Date Filter\n// ---------------------------------------------------------------------\n// Goal: keep ONLY rows whose `Start Date` is EXACTLY 15 days before\n// today, evaluated in the America/New_York timezone, comparing\n// date-only (no time component). Day 14 and day 16 must be excluded.\n// =====================================================================\n\nconst TZ = 'America/New_York';\n\n// ---------------------------------------------------------------------\n// 1. Compute \"today\" in America/New_York as a YYYY-MM-DD string.\n//    Using Intl.DateTimeFormat with the en-CA locale gives us the\n//    ISO-style YYYY-MM-DD format directly, regardless of where the\n//    n8n server is physically running.\n// ---------------------------------------------------------------------\nfunction todayInTZ(tz) {\n  const fmt = new Intl.DateTimeFormat('en-CA', {\n    timeZone: tz,\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit',\n  });\n  return fmt.format(new Date()); // e.g. \"2026-04-07\"\n}\n\n// ---------------------------------------------------------------------\n// 2. Convert a YYYY-MM-DD string to a UTC-midnight Date so we can do\n//    safe day arithmetic without DST surprises.\n// ---------------------------------------------------------------------\nfunction ymdToUTC(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return new Date(Date.UTC(y, m - 1, d));\n}\n\n// ---------------------------------------------------------------------\n// 3. Format a UTC Date back to YYYY-MM-DD.\n// ---------------------------------------------------------------------\nfunction utcToYmd(date) {\n  const y = date.getUTCFullYear();\n  const m = String(date.getUTCMonth() + 1).padStart(2, '0');\n  const d = String(date.getUTCDate()).padStart(2, '0');\n  return `${y}-${m}-${d}`;\n}\n\n// ---------------------------------------------------------------------\n// 4. Compute the target date = today (in NY) minus 15 days.\n// ---------------------------------------------------------------------\nconst todayYmd = todayInTZ(TZ);\nconst todayUTC = ymdToUTC(todayYmd);\nconst targetUTC = new Date(todayUTC.getTime() - 15 * 24 * 60 * 60 * 1000);\nconst targetYmd = utcToYmd(targetUTC);\n\n// ---------------------------------------------------------------------\n// 5. Defensive normalizer: accept the Start Date in any of:\n//      - YYYY-MM-DD                  (ISO)\n//      - MM/DD/YYYY  or  M/D/YYYY    (US)\n//      - Excel/Sheets date serial    (number of days since 1899-12-30)\n//      - JS Date object              (in case Sheets node already parsed)\n//    Returns a YYYY-MM-DD string, or null if it cannot be parsed.\n// ---------------------------------------------------------------------\nfunction normalizeStartDate(raw) {\n  if (raw === null || raw === undefined || raw === '') return null;\n\n  // Already a Date instance\n  if (raw instanceof Date && !isNaN(raw.getTime())) {\n    return utcToYmd(\n      new Date(Date.UTC(raw.getFullYear(), raw.getMonth(), raw.getDate()))\n    );\n  }\n\n  // Numeric serial (Sheets/Excel)\n  if (typeof raw === 'number' && isFinite(raw)) {\n    // Sheets epoch is 1899-12-30 UTC\n    const epoch = Date.UTC(1899, 11, 30);\n    const ms = epoch + Math.floor(raw) * 24 * 60 * 60 * 1000;\n    return utcToYmd(new Date(ms));\n  }\n\n  const str = String(raw).trim();\n\n  // ISO YYYY-MM-DD (optionally with a T... time component)\n  const isoMatch = str.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})/);\n  if (isoMatch) {\n    const y = Number(isoMatch[1]);\n    const m = Number(isoMatch[2]);\n    const d = Number(isoMatch[3]);\n    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;\n  }\n\n  // US MM/DD/YYYY\n  const usMatch = str.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{2,4})$/);\n  if (usMatch) {\n    const m = Number(usMatch[1]);\n    const d = Number(usMatch[2]);\n    let y = Number(usMatch[3]);\n    if (y < 100) y += 2000; // 2-digit year fallback\n    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;\n  }\n\n  // Numeric string serial\n  if (/^\\d+$/.test(str)) {\n    return normalizeStartDate(Number(str));\n  }\n\n  // Last-resort parse\n  const parsed = new Date(str);\n  if (!isNaN(parsed.getTime())) {\n    return utcToYmd(\n      new Date(\n        Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())\n      )\n    );\n  }\n\n  return null;\n}\n\n// ---------------------------------------------------------------------\n// 6. Walk every input item and keep only matches.\n//    Return [] (zero items) when nothing matches — never throw.\n// ---------------------------------------------------------------------\nconst matched = [];\n\nfor (const item of items) {\n  const row = item.json || {};\n  const rawStart = row['Start Date'];\n  const normalized = normalizeStartDate(rawStart);\n\n  if (normalized && normalized === targetYmd) {\n    matched.push({\n      json: {\n        ...row,\n        _today: todayYmd,\n        _targetDate: targetYmd,\n        _normalizedStartDate: normalized,\n      },\n    });\n  }\n}\n\nreturn matched;\n"
+      },
+      "id": "249c5df0-dc62-4f5f-8f66-e71f3c8284ba",
+      "name": "Filter: Exactly 15 Days Ago",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-0001",
+              "leftValue": "={{ $items().length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0517f10f-a99f-4b03-b39c-38eccf9cd3a3",
+      "name": "IF: Any Matches?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -416,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "webhook",
+        "content": "={{ \"🐾 **15-Day Audit Due — Cloud9 Canine**\\n**Groomer:** \" + $json[\"Groomer Name\"] + \"\\n**Start Date:** \" +\n  $json[\"Start Date\"] + \"\\n**Action:** Schedule the Equipment & Safety Audit today.\" }}",
+        "options": {}
+      },
+      "id": "e55d9211-6054-447e-9817-68be798d0339",
+      "name": "Discord: Notify Supervisor",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        160
+      ],
+      "webhookId": "11c4495f-fc87-4be3-a5c7-6c16776ee39f",
+      "credentials": {
+        "discordWebhookApi": {
+          "id": "ghPxy6HxssQovPGz",
+          "name": "Discord Webhook account Joem Account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger (09:00 Daily)": {
+      "main": [
+        [
+          {
+            "node": "Read Groomers Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Groomers Sheet": {
+      "main": [
+        [
+          {
+            "node": "Filter: Exactly 15 Days Ago",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter: Exactly 15 Days Ago": {
+      "main": [
+        [
+          {
+            "node": "IF: Any Matches?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Any Matches?": {
+      "main": [
+        [
+          {
+            "node": "Discord: Notify Supervisor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "dc4f1be5-8a76-4b69-8963-9425e34567f4",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "06ad71d9a98c91a0a5507599e47db11cc077dd370cabe0f06676e80d64685435"
+  },
+  "id": "vpwDeyxMudGj8ZHxlxyRf",
+  "tags": [
+    {
+      "name": "cloud9-canine",
+      "id": "IPU1vPgls4PAXLTy",
+      "updatedAt": "2026-04-07T19:16:31.415Z",
+      "createdAt": "2026-04-07T19:16:31.415Z"
+    },
+    {
+      "name": "15-day-audit",
+      "id": "Rps0Vpc772ZrXmLW",
+      "updatedAt": "2026-04-07T19:16:31.413Z",
+      "createdAt": "2026-04-07T19:16:31.413Z"
+    }
+  ]
+}

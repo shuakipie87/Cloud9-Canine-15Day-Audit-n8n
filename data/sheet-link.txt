@@ -1,0 +1,3 @@
+Paste your public Google Sheet URL here after creating the sheet from google-sheet-template.csv.
+Sharing must be set to: "Anyone with the link — Viewer".
+Example: https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit?usp=sharing
